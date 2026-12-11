@@ -66,8 +66,8 @@ bool ParseHttpDate(const char* s, int64_t* epoch_s) {
     if (month == 0 || day < 1 || day > 31 || year < 2024 || hh > 23 || mm > 59 || ss > 60) {
         return false;
     }
-    *epoch_s = DaysFromCivil(year, month, static_cast<unsigned>(day)) * 86400 + hh * 3600 +
-               mm * 60 + ss;
+    *epoch_s =
+        DaysFromCivil(year, month, static_cast<unsigned>(day)) * 86400 + hh * 3600 + mm * 60 + ss;
     return true;
 }
 
@@ -119,15 +119,14 @@ bool TimeSync::SyncBlocking(uint32_t timeout_ms) {
         esp_err_t err = esp_netif_sntp_init(&config);
         if (err != ESP_OK) {
             // esp_netif (tcpip) not up yet, or allocation failure.
-            ESP_LOGE(TAG, "esp_netif_sntp_init(%s) failed: 0x%x (is the network up?)", server,
-                     err);
+            ESP_LOGE(TAG, "esp_netif_sntp_init(%s) failed: 0x%x (is the network up?)", server, err);
             return false;
         }
 
         const int64_t left_ms = (budget_us - (esp_timer_get_time() - start_us)) / 1000;
-        const uint32_t wait_ms =
-            left_ms < kPerServerWaitMs ? static_cast<uint32_t>(left_ms > 0 ? left_ms : 1)
-                                       : kPerServerWaitMs;
+        const uint32_t wait_ms = left_ms < kPerServerWaitMs
+                                     ? static_cast<uint32_t>(left_ms > 0 ? left_ms : 1)
+                                     : kPerServerWaitMs;
         err = esp_netif_sntp_sync_wait(pdMS_TO_TICKS(wait_ms));
         if (err == ESP_OK) {
             ESP_LOGI(TAG, "Time synced via %s: now=%lld ms", server,

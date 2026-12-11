@@ -459,13 +459,11 @@ bool CommandService::OperateDoorLock(const std::string& dev_id, bool open, std::
 
     // Step 1: a short-lived ticket. Password-free operation needs only its id
     // (ticket_key is for encrypting passwords, unused here).
-    tuya_cloud::OpenApiResponse ticket =
-        api.Post(OpenApiDevicePath(tuya_cloud::kOpenApiLockPasswordTicket, dev_id), "{}",
-                 deadline_ms);
-    const cJSON* ticket_item =
-        ticket.ok && cJSON_IsObject(ticket.result)
-            ? cJSON_GetObjectItemCaseSensitive(ticket.result, "ticket_id")
-            : nullptr;
+    tuya_cloud::OpenApiResponse ticket = api.Post(
+        OpenApiDevicePath(tuya_cloud::kOpenApiLockPasswordTicket, dev_id), "{}", deadline_ms);
+    const cJSON* ticket_item = ticket.ok && cJSON_IsObject(ticket.result)
+                                   ? cJSON_GetObjectItemCaseSensitive(ticket.result, "ticket_id")
+                                   : nullptr;
     if (!cJSON_IsString(ticket_item) || ticket_item->valuestring == nullptr ||
         ticket_item->valuestring[0] == '\0') {
         error = ticket.msg.empty() ? "password-ticket returned no ticket_id" : ticket.msg;
