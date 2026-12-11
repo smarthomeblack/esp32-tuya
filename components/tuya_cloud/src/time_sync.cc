@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "http_date.h"
 #include "sdkconfig.h"
 
 static const char* TAG = "TimeSync";
@@ -36,40 +37,6 @@ constexpr size_t kServerCount = sizeof(kServers) / sizeof(kServers[0]);
 // Plain HTTP on purpose: TLS is pointless for a Date header and must not
 // depend on the clock we are trying to set.
 constexpr const char* kHttpDateUrl = "http://connectivitycheck.gstatic.com/generate_204";
-
-// Days since 1970-01-01 for a proleptic Gregorian date (H. Hinnant).
-int64_t DaysFromCivil(int64_t y, unsigned m, unsigned d) {
-    y -= m <= 2;
-    const int64_t era = (y >= 0 ? y : y - 399) / 400;
-    const unsigned yoe = static_cast<unsigned>(y - era * 400);
-    const unsigned doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
-    const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    return era * 146097 + static_cast<int64_t>(doe) - 719468;
-}
-
-// RFC 7231 IMF-fixdate: "Sun, 06 Nov 1994 08:49:37 GMT".
-bool ParseHttpDate(const char* s, int64_t* epoch_s) {
-    static const char* const kMonths[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
-                                          "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
-    char wday[4] = {}, mon[4] = {};
-    int day = 0, year = 0, hh = 0, mm = 0, ss = 0;
-    if (std::sscanf(s, "%3s %d %3s %d %d:%d:%d", wday, &day, mon, &year, &hh, &mm, &ss) != 7) {
-        return false;
-    }
-    unsigned month = 0;
-    for (unsigned i = 0; i < 12; ++i) {
-        if (std::strcmp(mon, kMonths[i]) == 0) {
-            month = i + 1;
-            break;
-        }
-    }
-    if (month == 0 || day < 1 || day > 31 || year < 2024 || hh > 23 || mm > 59 || ss > 60) {
-        return false;
-    }
-    *epoch_s =
-        DaysFromCivil(year, month, static_cast<unsigned>(day)) * 86400 + hh * 3600 + mm * 60 + ss;
-    return true;
-}
 
 struct DateCapture {
     char value[40] = {};

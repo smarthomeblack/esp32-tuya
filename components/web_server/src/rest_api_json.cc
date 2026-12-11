@@ -223,7 +223,7 @@ std::string RoomNameFor(const std::vector<hub_core::Home>& homes,
 }
 
 bool IsLock(const hub_core::Device& device) {
-    return hub_core::CommandService::IsDoorLockCategory(std::string_view(device.category));
+    return hub_core::IsDoorLockCategory(std::string_view(device.category));
 }
 
 // Lock Raw DPs are encrypted protocol blobs (BLE unlock checks, key sync,
@@ -265,16 +265,15 @@ cJSON* BuildDeviceObject(const hub_core::Device& device, const RoomNameResolver&
     cJSON* status = cJSON_AddObjectToObject(item, "status");
     if (status != nullptr) {
         for (const auto& entry : device.status) {
-            if (device.disabled_entities.count(entry.first) > 0 ||
+            if (!hub_core::EntityEnabled(device, entry.first) ||
                 HiddenLockCode(device, entry.first)) {
                 continue;  // disabled entities are invisible to /api/devices
             }
             AttachOwned(status, entry.first.c_str(), DpValueToJson(entry.second));
         }
-        if (IsLock(device) &&
-            device.disabled_entities.count(hub_core::CommandService::kDoorOpenCode) == 0) {
+        if (IsLock(device) && hub_core::EntityEnabled(device, hub_core::kDoorOpenCode)) {
             // Virtual, write-only action: reads back false.
-            cJSON_AddBoolToObject(status, hub_core::CommandService::kDoorOpenCode, false);
+            cJSON_AddBoolToObject(status, hub_core::kDoorOpenCode, false);
         }
     }
     cJSON* ranges = cJSON_AddObjectToObject(item, "status_range");
@@ -295,7 +294,7 @@ cJSON* BuildDeviceObject(const hub_core::Device& device, const RoomNameResolver&
             AttachOwned(ranges, code, range);
         };
         for (const auto& entry : device.status_range) {
-            if (device.disabled_entities.count(entry.first) > 0 ||
+            if (!hub_core::EntityEnabled(device, entry.first) ||
                 HiddenLockCode(device, entry.first)) {
                 continue;
             }
@@ -310,17 +309,15 @@ cJSON* BuildDeviceObject(const hub_core::Device& device, const RoomNameResolver&
         // Function-only DPs (no status_range row) still get an entry.
         for (const auto& entry : device.function) {
             if (device.status_range.count(entry.first) > 0 ||
-                device.disabled_entities.count(entry.first) > 0 ||
+                !hub_core::EntityEnabled(device, entry.first) ||
                 HiddenLockCode(device, entry.first)) {
                 continue;
             }
             add_range(entry.first.c_str(), entry.second.type.c_str(),
                       entry.second.values_json.c_str(), entry.second.name.c_str(), true);
         }
-        if (IsLock(device) &&
-            device.disabled_entities.count(hub_core::CommandService::kDoorOpenCode) == 0) {
-            add_range(hub_core::CommandService::kDoorOpenCode, "Boolean", "{}", kDoorOpenName,
-                      true);
+        if (IsLock(device) && hub_core::EntityEnabled(device, hub_core::kDoorOpenCode)) {
+            add_range(hub_core::kDoorOpenCode, "Boolean", "{}", kDoorOpenName, true);
         }
     }
     return item;
@@ -328,9 +325,8 @@ cJSON* BuildDeviceObject(const hub_core::Device& device, const RoomNameResolver&
 
 namespace {
 
-/// Entity rows with an explicit enable set (registry-backed candidate rows).
-cJSON* BuildEntityRowsWithDisabled(const hub_core::Device& device,
-                                   const hub_core::DeviceCodeSet& disabled) {
+/// Entity rows for device with enable state taken from choices (registry-backed rows).
+cJSON* BuildEntityRowsWithChoices(const hub_core::Device& device, const hub_core::Device& choices) {
     // Merge scratch: one row per code; pointers reference stable map nodes.
     struct RowInfo {
         const hub_core::DeviceString* name = nullptr;  // first non-empty wins
@@ -369,13 +365,13 @@ cJSON* BuildEntityRowsWithDisabled(const hub_core::Device& device,
     if (IsLock(device)) {
         cJSON* row = cJSON_CreateObject();
         if (row != nullptr) {
-            const char* code = hub_core::CommandService::kDoorOpenCode;
+            const char* code = hub_core::kDoorOpenCode;
             cJSON_AddStringToObject(row, "code", code);
             cJSON_AddStringToObject(row, "name", kDoorOpenName);
             cJSON_AddStringToObject(row, "type", "Boolean");
             cJSON_AddBoolToObject(row, "writable", true);
             cJSON_AddBoolToObject(row, "value", false);
-            cJSON_AddBoolToObject(row, "enabled", disabled.count(code) == 0);
+            cJSON_AddBoolToObject(row, "enabled", hub_core::EntityEnabled(choices, code));
             AddOwnedToArray(array, row);
         }
     }
@@ -396,7 +392,7 @@ cJSON* BuildEntityRowsWithDisabled(const hub_core::Device& device,
         if (info.value != nullptr) {
             AttachOwned(row, "value", DpValueToJson(*info.value));
         }
-        cJSON_AddBoolToObject(row, "enabled", disabled.count(code) == 0);
+        cJSON_AddBoolToObject(row, "enabled", hub_core::EntityEnabled(choices, code));
         AddOwnedToArray(array, row);
     }
     return array;
@@ -405,7 +401,7 @@ cJSON* BuildEntityRowsWithDisabled(const hub_core::Device& device,
 }  // namespace
 
 cJSON* BuildEntityRows(const hub_core::Device& device) {
-    return BuildEntityRowsWithDisabled(device, device.disabled_entities);
+    return BuildEntityRowsWithChoices(device, device);
 }
 
 hub_core::DeviceCodeSet CollectEntityCodes(const hub_core::Device& device) {
@@ -500,7 +496,7 @@ cJSON* BuildCandidateObject(const hub_core::Device& candidate, bool detail_loade
     cJSON_AddBoolToObject(item, "detail_loaded", detail_loaded);
     // An added device reflects the registry's enable choices (staging has none).
     AttachOwned(item, "entities",
-                already_added ? BuildEntityRowsWithDisabled(candidate, existing.disabled_entities)
+                already_added ? BuildEntityRowsWithChoices(candidate, existing)
                               : BuildEntityRows(candidate));
     return item;
 }

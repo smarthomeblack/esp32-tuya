@@ -7,6 +7,7 @@ idf_component_register(
         "src/login_control.cc"
         "src/cloud_auth.cc"
         "src/time_sync.cc"
+        "src/http_date.cc"
         "src/pipeline_self_test.cc"
         "src/openapi_client.cc"
         "src/openapi_self_test.cc"

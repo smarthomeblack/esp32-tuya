@@ -108,14 +108,6 @@ public:
     /// dedicated path. `error` receives the cloud message on failure.
     bool OperateDoorLock(const std::string& dev_id, bool open, std::string& error);
 
-    /// Virtual Boolean entity exposed on door locks: writing true through the
-    /// regular /commands path unlocks (false locks) via OperateDoorLock(). Lets
-    /// generic clients (voice assistants, dashboards) open locks like a switch.
-    static constexpr const char* kDoorOpenCode = "door_open";
-
-    /// Tuya door-lock categories (residential, pro, video and BLE lock families).
-    static bool IsDoorLockCategory(std::string_view category);
-
     /// Quota snapshot; lazily rolls the month. Thread-safe, no network.
     OpenApiQuotaInfo GetOpenApiQuota();
 

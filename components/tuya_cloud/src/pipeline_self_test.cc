@@ -2,8 +2,11 @@
 
 #include <esp_log.h>
 
+#include <cstdint>
+#include <cstdio>
 #include <string>
 
+#include "http_date.h"
 #include "pipeline_vectors.h"
 #include "signing.h"
 
@@ -61,12 +64,59 @@ void TestPercentEncode(TestResult& r) {
     }
 }
 
+void CheckTrue(TestResult& r, const char* name, bool condition) {
+    ++r.total;
+    if (condition) {
+        ++r.passed;
+        return;
+    }
+    ESP_LOGE(TAG, "FAIL %s", name);
+}
+
+// HTTP Date fallback parser (clock source when every NTP server is blocked).
+void TestHttpDate(TestResult& r) {
+    struct Accept {
+        const char* name;
+        const char* input;
+        int64_t epoch_s;
+    };
+    static constexpr Accept kAccept[] = {
+        {"http_date.real_header", "Thu, 11 Dec 2026 16:00:00 GMT", 1797004800},
+        {"http_date.leap_day", "Thu, 29 Feb 2024 12:34:56 GMT", 1709210096},
+        {"http_date.year_end", "Thu, 31 Dec 2026 23:59:59 GMT", 1798761599},
+        {"http_date.year_rollover", "Fri, 01 Jan 2027 00:00:00 GMT", 1798761600},
+    };
+    for (const Accept& v : kAccept) {
+        int64_t got = 0;
+        CheckTrue(r, v.name, ParseHttpDate(v.input, &got) && got == v.epoch_s);
+    }
+    static constexpr const char* kReject[] = {
+        "Thu 11 Dec 2026 16:00:00 GMT",   // no comma
+        "Thu, 11 Foo 2026 16:00:00 GMT",  // unknown month
+        "Fri, 30 Feb 2024 00:00:00 GMT",  // impossible day
+        "Sun, 31 Dec 2023 23:59:59 GMT",  // before the valid-clock floor
+        "Thu, 11 Dec 2026 24:00:00 GMT",  // hour out of range
+        "Thu, 11 Dec 2026 16:00:00 PST",  // not GMT
+        "",
+    };
+    int index = 0;
+    for (const char* input : kReject) {
+        int64_t got = 0;
+        char name[40];
+        snprintf(name, sizeof(name), "http_date.reject_%d", index++);
+        CheckTrue(r, name, !ParseHttpDate(input, &got));
+    }
+    int64_t untouched = 0;
+    CheckTrue(r, "http_date.null_input", !ParseHttpDate(nullptr, &untouched));
+}
+
 }  // namespace
 
 bool RunPipelineSelfTest() {
     TestResult r;
     TestPipelineVectors(r);
     TestPercentEncode(r);
+    TestHttpDate(r);
 
     if (r.passed == r.total) {
         ESP_LOGI(TAG, "PIPELINE SELFTEST PASS (%d checks)", r.total);

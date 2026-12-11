@@ -251,6 +251,34 @@ View / change the displayed entity (datapoint) list of a device.
 | `404 not_found` | id is not in the registry |
 | `400 invalid_param` | bad JSON / a value that is not a bool |
 
+### Door locks: the `door_open` entity
+
+Tuya door locks (categories `ms`, `jtmspro`, `jtmsbh`, `videolock`, `bxx`, `gyms`) reject plain datapoint unlocks, so the hub adds one virtual Boolean entity, `door_open`, that unlocks through the Tuya IoT smart-lock API (requires the [Tuya IoT Platform credentials](#5-tuya-iot-platform-optional) and remote unlock allowed on the lock).
+
+- **Off by default** — on every lock, including locks added before this entity existed. Turn it on per lock with `POST /api/devices/{id}/entities` `{"entities": {"door_open": true}}` (or tick it in the entity editor); adding a device without picking entities leaves it off.
+- While it is off, `door_open` is hidden from `GET /api/devices` and a command to it returns `400 entity_disabled`.
+- Once on: `{"commands": [{"code": "door_open", "value": true}]}` unlocks, `false` locks. Also accepted: `1`/`0` and the strings `"true"`/`"open"`/`"on"`/`"1"` and `"false"`/`"close"`/`"off"`/`"0"`. It must be the only command in the request. It always reads back `false` (write-only action).
+- The lock's raw (encrypted) datapoints are hidden from the API.
+
+### POST /api/devices/{id}/unlock
+
+Direct lock/unlock for a door lock, without going through the `door_open` entity (so it works even while `door_open` is off).
+
+```json
+// Request (optional body; empty = unlock)
+{"open": true}
+
+// Response 200
+{"success": true}
+```
+
+| Error | Meaning |
+|---|---|
+| `404 not_found` | id is not in the registry |
+| `400 invalid_param` | not a door lock / bad JSON / `open` is not a bool |
+| `502 command_failed` | the cloud rejected it — `message` carries the cloud's reason (e.g. remote unlock disabled on the lock) |
+| `504 timeout` | the job didn't finish within 25 s |
+
 ### POST /api/devices/{id}/remove
 
 Remove a device from the registry + save the store (LittleFS partition `storage`). The mutation runs on the main event loop.

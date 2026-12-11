@@ -443,6 +443,17 @@ void TestDisabledEntityRejection(TestResult& r) {
 
     // The self-test device leaves the registry (its dedup entry expires).
     CheckTrue(r, "disabled.entity.cleanup", registry.RemoveDevice(device.id));
+
+    // door_open on a lock is opt-in: rejected by the guard until the user enables it.
+    Device lock;
+    lock.id = "selftest-lock";
+    lock.category = "jtmspro";
+    registry.UpsertDevice(lock);
+    CheckTrue(r, "door_open.not_opted_in.rejected",
+              service.SendDeviceCommands(std::string(lock.id),
+                                         {DeviceCommand{kDoorOpenCode, DpValue::FromBool(true)}}) ==
+                  CommandResult::kError);
+    registry.RemoveDevice(lock.id);
 }
 
 // OpenAPI command routing + quota (pure helpers; no network / clock / NVS).

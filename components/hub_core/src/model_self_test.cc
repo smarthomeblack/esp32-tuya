@@ -907,6 +907,55 @@ void TestApplyPresenceStatus(TestResult& r) {
     registry.ClearAll();
 }
 
+/// Opt-in entities: door_open on a lock starts OFF and only turns on explicitly.
+void TestOptInEntities(TestResult& r) {
+    DeviceRegistry& registry = DeviceRegistry::GetInstance();
+    std::vector<RegistryEventPayload> events;
+    registry.SetEventListener([&events](const RegistryEventPayload& ev) { events.push_back(ev); });
+    registry.ClearAll();
+
+    Device lock;
+    lock.id = "optin-lock";
+    lock.category = "jtmspro";
+    lock.status["battery_state"] = DpValue::FromString("high");
+    registry.UpsertDevice(lock);
+
+    CheckTrue(r, "optin.lock_category", IsDoorLockCategory("jtmspro") && IsDoorLockCategory("ms"));
+    CheckTrue(r, "optin.non_lock_category", !IsDoorLockCategory("kg") && !IsDoorLockCategory(""));
+    CheckTrue(r, "optin.door_open_default_off", !EntityEnabled(lock, kDoorOpenCode));
+    CheckTrue(r, "optin.regular_code_default_on", EntityEnabled(lock, "battery_state"));
+
+    events.clear();
+    Device out;
+    CheckTrue(r, "optin.enable_ok", registry.SetEntityEnabled(lock.id, kDoorOpenCode, true));
+    CheckTrue(r, "optin.enable_stored",
+              registry.GetDevice(lock.id, out) && EntityEnabled(out, kDoorOpenCode) &&
+                  out.opt_in_entities.count(kDoorOpenCode) == 1 &&
+                  out.disabled_entities.count(kDoorOpenCode) == 0);
+    CheckEqInt(r, "optin.enable_event", 1, static_cast<long long>(events.size()));
+
+    events.clear();
+    registry.SetEntityEnabled(lock.id, kDoorOpenCode, true);
+    CheckEqInt(r, "optin.enable_noop_no_event", 0, static_cast<long long>(events.size()));
+
+    events.clear();
+    CheckTrue(r, "optin.disable_ok", registry.SetEntityEnabled(lock.id, kDoorOpenCode, false));
+    CheckTrue(r, "optin.disable_stored",
+              registry.GetDevice(lock.id, out) && !EntityEnabled(out, kDoorOpenCode) &&
+                  out.opt_in_entities.empty());
+    CheckEqInt(r, "optin.disable_event", 1, static_cast<long long>(events.size()));
+
+    // Only door_open on a lock is opt-in; the same code elsewhere follows the opt-out set.
+    Device plug;
+    plug.id = "optin-plug";
+    plug.category = "cz";
+    CheckTrue(r, "optin.non_lock_door_open_default_on",
+              !IsOptInEntity(plug, kDoorOpenCode) && EntityEnabled(plug, kDoorOpenCode));
+
+    registry.SetEventListener(nullptr);
+    registry.ClearAll();
+}
+
 }  // namespace
 
 bool RunModelSelfTest() {
@@ -921,6 +970,7 @@ bool RunModelSelfTest() {
     TestParseRoomDevices(r);
     TestRegistryRooms(r);
     TestApplyPresenceStatus(r);
+    TestOptInEntities(r);
 
     if (r.passed == r.total) {
         ESP_LOGI(TAG, "MODEL SELFTEST PASS (%d checks)", r.total);

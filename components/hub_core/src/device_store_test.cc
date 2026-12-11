@@ -470,6 +470,30 @@ void TestLegacySnapshot(TestResult& r) {
                   rewritten.find("\"rooms\"") == std::string::npos);
 }
 
+/// Check 7: opt-in choices persist; an empty set emits no key (older snapshots unchanged).
+void TestOptInPersistence(TestResult& r) {
+    std::vector<Home> homes;
+    std::vector<Device> devices(2);
+    devices[0].id = "lock1";
+    devices[0].category = "jtmspro";
+    devices[0].opt_in_entities.insert("door_open");
+    devices[1].id = "plug1";
+    devices[1].category = "cz";
+    const std::string json = BuildStoreJson(homes, devices, "optin_uid", 1);
+    CheckTrue(r, "optin.emitted_once",
+              json.find("\"opt_in_entities\":[\"door_open\"]") != std::string::npos &&
+                  json.find("opt_in_entities") == json.rfind("opt_in_entities"));
+
+    std::vector<Home> homes2;
+    std::vector<Device> devices2;
+    std::string uid2;
+    CheckTrue(r, "optin.parse_ok", ParseStoreJson(json, homes2, devices2, uid2));
+    CheckTrue(r, "optin.roundtrip",
+              devices2.size() == 2 && devices2[0].opt_in_entities == devices[0].opt_in_entities &&
+                  devices2[1].opt_in_entities.empty());
+    CheckTrue(r, "optin.reserialize_identical", BuildStoreJson(homes2, devices2, uid2, 1) == json);
+}
+
 }  // namespace
 
 bool RunDeviceStoreSelfTest() {
@@ -480,6 +504,7 @@ bool RunDeviceStoreSelfTest() {
     TestCorruptTolerance(r);
     TestSnapshotRoundTrip(r);
     TestLegacySnapshot(r);
+    TestOptInPersistence(r);
 
     if (r.passed == r.total) {
         ESP_LOGI(TAG, "DEVICE STORE SELFTEST PASS (%d checks)", r.total);
