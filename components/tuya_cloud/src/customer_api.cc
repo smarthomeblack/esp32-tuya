@@ -253,6 +253,15 @@ ApiResponse CustomerApi::Request(HttpMethod method, std::string_view path,
         resp.msg = "not configured";
         return resp;
     }
+    if (!TimeSync::ClockValid()) {
+        // Signed with a 1970 timestamp the server answers "sign invalid",
+        // which would wipe valid credentials. Fail transiently instead.
+        ESP_LOGW(TAG, "Request(%s) before the clock is synced — rejecting", MethodName(method));
+        ApiResponse resp;
+        resp.ok = false;
+        resp.msg = "clock not synced";
+        return resp;
+    }
     RefreshTokenIfNeeded(deadline_ms);
     return ExecuteRequest(method, path, params_json, body_json, deadline_ms);
 }
