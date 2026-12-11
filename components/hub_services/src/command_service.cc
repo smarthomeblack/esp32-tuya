@@ -74,6 +74,59 @@ CommandResult CommandService::SendDeviceCommands(const std::string& dev_id,
         }
     }
 
+    // (2c) Virtual door_open entity on locks: locks reject DP unlocks, so the
+    // command goes through the smart-lock OpenAPI instead of the DP legs.
+    bool door_command = false;
+    if (known && IsDoorLockCategory(std::string_view(device.category))) {
+        for (const DeviceCommand& command : commands) {
+            if (command.code == kDoorOpenCode) {
+                door_command = true;
+            }
+        }
+    }
+    if (door_command) {
+        // Lenient value: voice/LLM clients send true, 1 or "true"/"open".
+        bool open = false;
+        bool value_ok = commands.size() == 1;
+        if (value_ok) {
+            const DpValue& v = commands[0].value;
+            if (v.type == DpValue::Type::kBool) {
+                open = v.b;
+            } else if (v.type == DpValue::Type::kInt && (v.i == 0 || v.i == 1)) {
+                open = v.i == 1;
+            } else if (v.type == DpValue::Type::kString &&
+                       (v.s == "true" || v.s == "open" || v.s == "on" || v.s == "1")) {
+                open = true;
+            } else if (v.type == DpValue::Type::kString &&
+                       (v.s == "false" || v.s == "close" || v.s == "off" || v.s == "0")) {
+                open = false;
+            } else {
+                value_ok = false;
+            }
+        }
+        if (!value_ok) {
+            ESP_LOGW(TAG, "%s on %s must be a single boolean command — rejected", kDoorOpenCode,
+                     dev_id.c_str());
+            return CommandResult::kError;
+        }
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (!dedup_->Allows(dev_id, commands, tuya_cloud::TimeSync::NowMs())) {
+                ESP_LOGW(TAG, "duplicate %s suppressed (dedup): dev=%s", kDoorOpenCode,
+                         dev_id.c_str());
+                return CommandResult::kDeduplicated;
+            }
+        }
+        ESP_LOGW(TAG, "%s=%s requested via /commands: dev=%s (%s)", kDoorOpenCode,
+                 open ? "true" : "false", dev_id.c_str(), device.name.c_str());
+        std::string error;
+        if (!OperateDoorLock(dev_id, open, error)) {
+            ForgetDedupEntry(dev_id);
+            return CommandResult::kError;
+        }
+        return CommandResult::kSent;
+    }
+
     // (3) Dedup gates the send; a FAILED send below Forget()s the entry
     // so an immediate retry is allowed (success keeps the 10 s window).
     const int64_t now_ms = tuya_cloud::TimeSync::NowMs();
@@ -380,6 +433,17 @@ bool CommandService::TriggerScene(const std::string& home_id, const std::string&
     }
     ESP_LOGI(TAG, "scene triggered: home=%s scene=%s", home_id.c_str(), scene_id.c_str());
     return true;
+}
+
+bool CommandService::IsDoorLockCategory(std::string_view category) {
+    static constexpr std::string_view kLockCategories[] = {"ms",        "jtmspro", "jtmsbh",
+                                                           "videolock", "bxx",     "gyms"};
+    for (std::string_view lock : kLockCategories) {
+        if (category == lock) {
+            return true;
+        }
+    }
+    return false;
 }
 
 bool CommandService::OperateDoorLock(const std::string& dev_id, bool open, std::string& error) {

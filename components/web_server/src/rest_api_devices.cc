@@ -300,18 +300,6 @@ esp_err_t HandleDevicesApi(httpd_req_t* req) {
 // suffix-routes /entities, /remove, /commands; auth is checked HERE only.
 namespace {
 
-// Tuya door-lock categories (residential, pro, video and BLE lock families).
-bool IsDoorLockCategory(std::string_view category) {
-    static constexpr std::string_view kLockCategories[] = {"ms",       "jtmspro", "jtmsbh",
-                                                           "videolock", "bxx",     "gyms"};
-    for (std::string_view lock : kLockCategories) {
-        if (category == lock) {
-            return true;
-        }
-    }
-    return false;
-}
-
 // POST /api/devices/{id}/unlock — optional body {"open": bool} (default true;
 // false locks). Tuya IoT smart-lock path, not DP commands. Auth: wildcard dispatcher.
 esp_err_t HandleDeviceUnlockApi(httpd_req_t* req) {
@@ -323,7 +311,7 @@ esp_err_t HandleDeviceUnlockApi(httpd_req_t* req) {
     if (!hub_core::DeviceRegistry::GetInstance().GetDevice(dev_id, device)) {
         return RespondJsonError(req, "404 Not Found", "not_found", "Unknown device id");
     }
-    if (!IsDoorLockCategory(std::string_view(device.category))) {
+    if (!hub_core::CommandService::IsDoorLockCategory(std::string_view(device.category))) {
         return RespondJsonError(req, "400 Bad Request", "invalid_param",
                                 "Device is not a door lock");
     }
