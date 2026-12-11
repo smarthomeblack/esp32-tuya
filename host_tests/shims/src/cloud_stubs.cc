@@ -26,6 +26,10 @@ int64_t TimeSync::NowMs() {
     return static_cast<int64_t>(tv.tv_sec) * 1000 + tv.tv_usec / 1000;
 }
 
+bool TimeSync::ClockValid() {
+    return NowMs() >= 1704067200000LL;  // host clock is real
+}
+
 bool TimeSync::SyncBlocking(uint32_t timeout_ms) {
     (void)timeout_ms;
     return false;  // no network on the host runner

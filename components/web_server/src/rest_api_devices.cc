@@ -298,6 +298,77 @@ esp_err_t HandleDevicesApi(httpd_req_t* req) {
 
 // POST /api/devices/* dispatcher (wildcards match only a trailing '*'):
 // suffix-routes /entities, /remove, /commands; auth is checked HERE only.
+namespace {
+
+// POST /api/devices/{id}/unlock — optional body {"open": bool} (default true;
+// false locks). Tuya IoT smart-lock path, not DP commands. Auth: wildcard dispatcher.
+esp_err_t HandleDeviceUnlockApi(httpd_req_t* req) {
+    std::string dev_id;
+    if (!ParseIdPath(req, "/api/devices/", "/unlock", dev_id)) {
+        return RespondJsonError(req, "404 Not Found", "not_found", "Unknown device path");
+    }
+    hub_core::Device device;
+    if (!hub_core::DeviceRegistry::GetInstance().GetDevice(dev_id, device)) {
+        return RespondJsonError(req, "404 Not Found", "not_found", "Unknown device id");
+    }
+    if (!hub_core::CommandService::IsDoorLockCategory(std::string_view(device.category))) {
+        return RespondJsonError(req, "400 Bad Request", "invalid_param",
+                                "Device is not a door lock");
+    }
+
+    bool open = true;
+    std::string body;
+    if (!ReadBody(req, body, kMaxSmallBody, true)) {
+        return ESP_FAIL;  // response already sent
+    }
+    if (!body.empty()) {
+        cJSON* root = BodyNestingOk(body) ? cJSON_Parse(body.c_str()) : nullptr;
+        if (root == nullptr) {
+            return RespondJsonError(req, "400 Bad Request", "invalid_param", "Invalid JSON");
+        }
+        const cJSON* open_item = cJSON_GetObjectItemCaseSensitive(root, "open");
+        const bool valid = open_item == nullptr || cJSON_IsBool(open_item);
+        if (cJSON_IsBool(open_item)) {
+            open = cJSON_IsTrue(open_item);
+        }
+        cJSON_Delete(root);
+        if (!valid) {
+            return RespondJsonError(req, "400 Bad Request", "invalid_param",
+                                    "'open' must be a boolean");
+        }
+    }
+
+    ESP_LOGW(TAG, "door %s requested via API: dev=%s (%s)", open ? "unlock" : "lock",
+             dev_id.c_str(), device.name.c_str());
+    struct LockJob {
+        bool ok = false;
+        std::string error;
+    };
+    auto job = std::make_shared<LockJob>();
+    // Cloud I/O runs on the worker task (the main loop stays free); ≤ 25 s.
+    const WorkerResult result = RunOnWorkerAndWait([dev_id, open, job]() {
+        job->ok = hub_core::CommandService::GetInstance().OperateDoorLock(dev_id, open, job->error);
+    });
+    if (result != WorkerResult::kCompleted) {
+        return RespondWorkerError(req, result, "Door lock operation timed out");
+    }
+    if (job->ok) {
+        return RespondJson(req, "{\"success\":true}", "200 OK");
+    }
+    // Surface the cloud message: permission / remote-unlock-disabled errors are
+    // actionable by the user.
+    cJSON* err = cJSON_CreateObject();
+    if (err == nullptr) {
+        return RespondJsonError(req, "502 Bad Gateway", "command_failed", "Door lock failed");
+    }
+    cJSON_AddBoolToObject(err, "success", false);
+    cJSON_AddStringToObject(err, "error", "command_failed");
+    cJSON_AddStringToObject(err, "message", job->error.c_str());
+    return SendJson(req, err, "502 Bad Gateway");
+}
+
+}  // namespace
+
 esp_err_t HandleDeviceWildcardApi(httpd_req_t* req) {
     if (RequireAuth(req) != ESP_OK)
         return ESP_FAIL;  // 401 already sent
@@ -312,6 +383,9 @@ esp_err_t HandleDeviceWildcardApi(httpd_req_t* req) {
     }
     if (ends_with("/remove")) {
         return HandleDeviceRemoveApi(req);
+    }
+    if (ends_with("/unlock")) {
+        return HandleDeviceUnlockApi(req);
     }
     return HandleDeviceCommandsApi(req);
 }

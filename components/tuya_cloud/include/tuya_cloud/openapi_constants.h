@@ -34,6 +34,16 @@ constexpr std::string_view kOpenApiThingIssue = "/v2.0/cloud/thing/{id}/shadow/p
 /// Classic command endpoint (instructions format).
 constexpr std::string_view kOpenApiDeviceCommands = "/v1.0/devices/{id}/commands";
 
+// Smart lock (door locks reject plain DP commands for unlocking).
+
+/// Temporary ticket: result = {ticket_id, ticket_key, expire_time}.
+constexpr std::string_view kOpenApiLockPasswordTicket =
+    "/v1.0/smart-lock/devices/{id}/password-ticket";
+
+/// Password-free remote lock/unlock: body {ticket_id, open}; result = bool.
+constexpr std::string_view kOpenApiLockDoorOperate =
+    "/v1.0/smart-lock/devices/{id}/password-free/door-operate";
+
 // Home endpoints; {home_id}/{room_id}/{uid} are resolved by the client.
 
 /// Rooms of one home: result = {home_id, name, rooms:[{room_id, name, sort}]}.

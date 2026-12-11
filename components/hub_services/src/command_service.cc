@@ -74,6 +74,59 @@ CommandResult CommandService::SendDeviceCommands(const std::string& dev_id,
         }
     }
 
+    // (2c) Virtual door_open entity on locks: locks reject DP unlocks, so the
+    // command goes through the smart-lock OpenAPI instead of the DP legs.
+    bool door_command = false;
+    if (known && IsDoorLockCategory(std::string_view(device.category))) {
+        for (const DeviceCommand& command : commands) {
+            if (command.code == kDoorOpenCode) {
+                door_command = true;
+            }
+        }
+    }
+    if (door_command) {
+        // Lenient value: voice/LLM clients send true, 1 or "true"/"open".
+        bool open = false;
+        bool value_ok = commands.size() == 1;
+        if (value_ok) {
+            const DpValue& v = commands[0].value;
+            if (v.type == DpValue::Type::kBool) {
+                open = v.b;
+            } else if (v.type == DpValue::Type::kInt && (v.i == 0 || v.i == 1)) {
+                open = v.i == 1;
+            } else if (v.type == DpValue::Type::kString &&
+                       (v.s == "true" || v.s == "open" || v.s == "on" || v.s == "1")) {
+                open = true;
+            } else if (v.type == DpValue::Type::kString &&
+                       (v.s == "false" || v.s == "close" || v.s == "off" || v.s == "0")) {
+                open = false;
+            } else {
+                value_ok = false;
+            }
+        }
+        if (!value_ok) {
+            ESP_LOGW(TAG, "%s on %s must be a single boolean command — rejected", kDoorOpenCode,
+                     dev_id.c_str());
+            return CommandResult::kError;
+        }
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (!dedup_->Allows(dev_id, commands, tuya_cloud::TimeSync::NowMs())) {
+                ESP_LOGW(TAG, "duplicate %s suppressed (dedup): dev=%s", kDoorOpenCode,
+                         dev_id.c_str());
+                return CommandResult::kDeduplicated;
+            }
+        }
+        ESP_LOGW(TAG, "%s=%s requested via /commands: dev=%s (%s)", kDoorOpenCode,
+                 open ? "true" : "false", dev_id.c_str(), device.name.c_str());
+        std::string error;
+        if (!OperateDoorLock(dev_id, open, error)) {
+            ForgetDedupEntry(dev_id);
+            return CommandResult::kError;
+        }
+        return CommandResult::kSent;
+    }
+
     // (3) Dedup gates the send; a FAILED send below Forget()s the entry
     // so an immediate retry is allowed (success keeps the 10 s window).
     const int64_t now_ms = tuya_cloud::TimeSync::NowMs();
@@ -379,6 +432,79 @@ bool CommandService::TriggerScene(const std::string& home_id, const std::string&
         return false;
     }
     ESP_LOGI(TAG, "scene triggered: home=%s scene=%s", home_id.c_str(), scene_id.c_str());
+    return true;
+}
+
+bool CommandService::IsDoorLockCategory(std::string_view category) {
+    static constexpr std::string_view kLockCategories[] = {"ms",        "jtmspro", "jtmsbh",
+                                                           "videolock", "bxx",     "gyms"};
+    for (std::string_view lock : kLockCategories) {
+        if (category == lock) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool CommandService::OperateDoorLock(const std::string& dev_id, bool open, std::string& error) {
+    // Chain budget: ticket POST + door-operate POST (+ a possible re-login).
+    const int64_t deadline_ms = tuya_cloud::StartCommandDeadline();
+    const char* action = open ? "unlock" : "lock";
+    tuya_cloud::OpenApiClient& api = tuya_cloud::OpenApiClient::GetInstance();
+    if (!api.IsConfigured()) {
+        error = "Tuya IoT (OpenAPI) credentials are not configured";
+        ESP_LOGW(TAG, "door %s rejected for %s: %s", action, dev_id.c_str(), error.c_str());
+        return false;
+    }
+
+    // Step 1: a short-lived ticket. Password-free operation needs only its id
+    // (ticket_key is for encrypting passwords, unused here).
+    tuya_cloud::OpenApiResponse ticket = api.Post(
+        OpenApiDevicePath(tuya_cloud::kOpenApiLockPasswordTicket, dev_id), "{}", deadline_ms);
+    const cJSON* ticket_item = ticket.ok && cJSON_IsObject(ticket.result)
+                                   ? cJSON_GetObjectItemCaseSensitive(ticket.result, "ticket_id")
+                                   : nullptr;
+    if (!cJSON_IsString(ticket_item) || ticket_item->valuestring == nullptr ||
+        ticket_item->valuestring[0] == '\0') {
+        error = ticket.msg.empty() ? "password-ticket returned no ticket_id" : ticket.msg;
+        ESP_LOGW(TAG, "door %s: ticket failed for %s (code=%lld): %s", action, dev_id.c_str(),
+                 static_cast<long long>(ticket.code), error.c_str());
+        return false;
+    }
+
+    // Step 2: operate. Body is the exact string signed and sent.
+    cJSON* body = cJSON_CreateObject();
+    if (body == nullptr) {
+        error = "out of memory";
+        return false;
+    }
+    cJSON_AddStringToObject(body, "ticket_id", ticket_item->valuestring);
+    cJSON_AddBoolToObject(body, "open", open);
+    char* printed = cJSON_PrintUnformatted(body);
+    cJSON_Delete(body);
+    if (printed == nullptr) {
+        error = "out of memory";
+        return false;
+    }
+    const std::string body_json(printed);
+    cJSON_free(printed);
+
+    if (tuya_cloud::DeadlineExceeded(deadline_ms)) {
+        error = "deadline exceeded before door-operate";
+        ESP_LOGW(TAG, "door %s for %s: %s", action, dev_id.c_str(), error.c_str());
+        return false;
+    }
+    tuya_cloud::OpenApiResponse resp = api.Post(
+        OpenApiDevicePath(tuya_cloud::kOpenApiLockDoorOperate, dev_id), body_json, deadline_ms);
+    // Success = envelope ok AND result not an explicit false.
+    if (!resp.ok || cJSON_IsFalse(resp.result)) {
+        error = resp.msg.empty() ? "door-operate was rejected" : resp.msg;
+        ESP_LOGW(TAG, "door %s failed for %s (code=%lld): %s", action, dev_id.c_str(),
+                 static_cast<long long>(resp.code), error.c_str());
+        return false;
+    }
+    TrackOpenApiQuota(dev_id);
+    ESP_LOGW(TAG, "door %s sent via Tuya IoT: dev=%s", action, dev_id.c_str());
     return true;
 }
 

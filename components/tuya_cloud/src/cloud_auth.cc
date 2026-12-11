@@ -197,6 +197,17 @@ void CloudAuthManager::Cancel() {
 void CloudAuthManager::AuthTask(std::string user_code, int generation) {
     SetState(AuthState::kWaitingScan);
 
+    // The login ends in signed requests: make sure the wall clock is real
+    // first (the boot-time sync may have failed and left it at 1970).
+    if (!TimeSync::ClockValid()) {
+        TimeSync time_sync;
+        if (!time_sync.SyncBlocking(kTimeSyncTimeoutMs * 2)) {
+            SetState(AuthState::kFailed,
+                     "clock not synced (NTP/HTTP time unreachable) — check internet access");
+            return;
+        }
+    }
+
     // Initial QR + up to kMaxQrRefreshes fresh ones.
     const int qr_rounds = kMaxQrRefreshes + 1;
     for (int round = 0; round < qr_rounds; ++round) {
@@ -419,6 +430,13 @@ bool CloudAuthManager::StartCloudBoot() {
 }
 
 void CloudAuthManager::HandleAuthFailed() {
+    if (!TimeSync::ClockValid()) {
+        // An unsynced clock alone produces "sign invalid": the credentials are
+        // probably fine. Keep them; the next cloud boot re-syncs and retries.
+        ESP_LOGW(TAG, "sign invalid while the clock is unsynced — keeping credentials");
+        SetState(AuthState::kIdle, "clock not synced");
+        return;
+    }
     // "sign invalid": the stored credentials are dead — clear them and
     // require a new QR login. Idempotent.
     ESP_LOGE(TAG, "Auth failure (sign invalid) — clearing credentials; re-provisioning required");

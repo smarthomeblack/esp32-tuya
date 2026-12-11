@@ -8,6 +8,7 @@
 #include <mutex>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "hub_core/dp_value.h"
@@ -100,6 +101,20 @@ public:
 
     /// Triggers one scene (blocking POST; the result body is unused).
     bool TriggerScene(const std::string& home_id, const std::string& scene_id);
+
+    /// Remote password-free lock/unlock of a Tuya door lock through the Tuya IoT
+    /// (OpenAPI) smart-lock endpoints: password-ticket, then password-free/door-operate.
+    /// Blocking (two cloud round-trips). Locks reject plain DP commands, hence the
+    /// dedicated path. `error` receives the cloud message on failure.
+    bool OperateDoorLock(const std::string& dev_id, bool open, std::string& error);
+
+    /// Virtual Boolean entity exposed on door locks: writing true through the
+    /// regular /commands path unlocks (false locks) via OperateDoorLock(). Lets
+    /// generic clients (voice assistants, dashboards) open locks like a switch.
+    static constexpr const char* kDoorOpenCode = "door_open";
+
+    /// Tuya door-lock categories (residential, pro, video and BLE lock families).
+    static bool IsDoorLockCategory(std::string_view category);
 
     /// Quota snapshot; lazily rolls the month. Thread-safe, no network.
     OpenApiQuotaInfo GetOpenApiQuota();

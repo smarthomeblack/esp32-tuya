@@ -222,6 +222,27 @@ std::string RoomNameFor(const std::vector<hub_core::Home>& homes,
     return "";
 }
 
+bool IsLock(const hub_core::Device& device) {
+    return hub_core::CommandService::IsDoorLockCategory(std::string_view(device.category));
+}
+
+// Lock Raw DPs are encrypted protocol blobs (BLE unlock checks, key sync,
+// records): unusable by clients and misleading to voice/LLM agents. Hidden.
+bool HiddenLockCode(const hub_core::Device& device, const hub_core::DeviceString& code) {
+    if (!IsLock(device)) {
+        return false;
+    }
+    const auto range = device.status_range.find(code);
+    if (range != device.status_range.end() && std::string_view(range->second.type) == "Raw") {
+        return true;
+    }
+    const auto fn = device.function.find(code);
+    return fn != device.function.end() && std::string_view(fn->second.type) == "Raw";
+}
+
+// Shown name of the virtual door_open entity (also guides voice agents).
+constexpr const char* kDoorOpenName = "Open door (true = unlock, false = lock)";
+
 }  // namespace
 
 cJSON* BuildDeviceObject(const hub_core::Device& device, const RoomNameResolver& room_names) {
@@ -244,10 +265,16 @@ cJSON* BuildDeviceObject(const hub_core::Device& device, const RoomNameResolver&
     cJSON* status = cJSON_AddObjectToObject(item, "status");
     if (status != nullptr) {
         for (const auto& entry : device.status) {
-            if (device.disabled_entities.count(entry.first) > 0) {
+            if (device.disabled_entities.count(entry.first) > 0 ||
+                HiddenLockCode(device, entry.first)) {
                 continue;  // disabled entities are invisible to /api/devices
             }
             AttachOwned(status, entry.first.c_str(), DpValueToJson(entry.second));
+        }
+        if (IsLock(device) &&
+            device.disabled_entities.count(hub_core::CommandService::kDoorOpenCode) == 0) {
+            // Virtual, write-only action: reads back false.
+            cJSON_AddBoolToObject(status, hub_core::CommandService::kDoorOpenCode, false);
         }
     }
     cJSON* ranges = cJSON_AddObjectToObject(item, "status_range");
@@ -268,7 +295,8 @@ cJSON* BuildDeviceObject(const hub_core::Device& device, const RoomNameResolver&
             AttachOwned(ranges, code, range);
         };
         for (const auto& entry : device.status_range) {
-            if (device.disabled_entities.count(entry.first) > 0) {
+            if (device.disabled_entities.count(entry.first) > 0 ||
+                HiddenLockCode(device, entry.first)) {
                 continue;
             }
             const auto fn = device.function.find(entry.first);
@@ -282,11 +310,17 @@ cJSON* BuildDeviceObject(const hub_core::Device& device, const RoomNameResolver&
         // Function-only DPs (no status_range row) still get an entry.
         for (const auto& entry : device.function) {
             if (device.status_range.count(entry.first) > 0 ||
-                device.disabled_entities.count(entry.first) > 0) {
+                device.disabled_entities.count(entry.first) > 0 ||
+                HiddenLockCode(device, entry.first)) {
                 continue;
             }
             add_range(entry.first.c_str(), entry.second.type.c_str(),
                       entry.second.values_json.c_str(), entry.second.name.c_str(), true);
+        }
+        if (IsLock(device) &&
+            device.disabled_entities.count(hub_core::CommandService::kDoorOpenCode) == 0) {
+            add_range(hub_core::CommandService::kDoorOpenCode, "Boolean", "{}", kDoorOpenName,
+                      true);
         }
     }
     return item;
@@ -332,9 +366,25 @@ cJSON* BuildEntityRowsWithDisabled(const hub_core::Device& device,
     if (array == nullptr) {
         return nullptr;
     }
+    if (IsLock(device)) {
+        cJSON* row = cJSON_CreateObject();
+        if (row != nullptr) {
+            const char* code = hub_core::CommandService::kDoorOpenCode;
+            cJSON_AddStringToObject(row, "code", code);
+            cJSON_AddStringToObject(row, "name", kDoorOpenName);
+            cJSON_AddStringToObject(row, "type", "Boolean");
+            cJSON_AddBoolToObject(row, "writable", true);
+            cJSON_AddBoolToObject(row, "value", false);
+            cJSON_AddBoolToObject(row, "enabled", disabled.count(code) == 0);
+            AddOwnedToArray(array, row);
+        }
+    }
     for (const auto& entry : rows) {
         const hub_core::DeviceString& code = entry.first;
         const RowInfo& info = entry.second;
+        if (HiddenLockCode(device, code)) {
+            continue;
+        }
         cJSON* row = cJSON_CreateObject();
         if (row == nullptr) {
             continue;  // OOM — skip this entity
