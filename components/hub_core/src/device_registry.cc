@@ -208,10 +208,21 @@ bool DeviceRegistry::SetEntityEnabled(std::string_view dev_id, std::string_view 
         if (it == devices_.end()) {
             return false;
         }
-        // was_disabled == enabled means the disabled-set membership flips;
-        // an unchanged state (no-op save) fires no event and still returns true.
-        const bool was_disabled = it->second.disabled_entities.count(code) != 0;
-        if (was_disabled == enabled) {
+        if (IsOptInEntity(it->second, code)) {
+            // Opt-in codes live in their own set; an unchanged state fires no event.
+            const bool was_enabled = it->second.opt_in_entities.count(code) != 0;
+            if (was_enabled != enabled) {
+                changed = true;
+                if (enabled) {
+                    it->second.opt_in_entities.insert(DeviceString(code));
+                } else {
+                    it->second.opt_in_entities.erase(DeviceString(code));
+                }
+            }
+        } else if (const bool was_disabled = it->second.disabled_entities.count(code) != 0;
+                   was_disabled == enabled) {
+            // was_disabled == enabled means the disabled-set membership flips;
+            // an unchanged state (no-op save) fires no event and still returns true.
             changed = true;
             if (enabled) {
                 it->second.disabled_entities.erase(DeviceString(code));

@@ -63,10 +63,10 @@ CommandResult CommandService::SendDeviceCommands(const std::string& dev_id,
     const bool known = DeviceRegistry::GetInstance().GetDevice(dev_id, device);
 
     // (2b) Disabled-entity guard before dedup writes — a dedup entry
-    // must not suppress a later re-enabled retry.
+    // must not suppress a later re-enabled retry. Opt-in codes (door_open) start off.
     if (known) {
         for (const DeviceCommand& command : commands) {
-            if (device.disabled_entities.count(command.code) > 0) {
+            if (!EntityEnabled(device, command.code)) {
                 ESP_LOGW(TAG, "command to disabled entity %s on %s — rejected",
                          command.code.c_str(), dev_id.c_str());
                 return CommandResult::kError;
@@ -433,17 +433,6 @@ bool CommandService::TriggerScene(const std::string& home_id, const std::string&
     }
     ESP_LOGI(TAG, "scene triggered: home=%s scene=%s", home_id.c_str(), scene_id.c_str());
     return true;
-}
-
-bool CommandService::IsDoorLockCategory(std::string_view category) {
-    static constexpr std::string_view kLockCategories[] = {"ms",        "jtmspro", "jtmsbh",
-                                                           "videolock", "bxx",     "gyms"};
-    for (std::string_view lock : kLockCategories) {
-        if (category == lock) {
-            return true;
-        }
-    }
-    return false;
 }
 
 bool CommandService::OperateDoorLock(const std::string& dev_id, bool open, std::string& error) {

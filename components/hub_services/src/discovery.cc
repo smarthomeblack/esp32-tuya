@@ -185,6 +185,12 @@ CommitApplyResult ApplyCommitEntry(DeviceRegistry& registry, const Device& candi
             device.disabled_entities.insert(code);
         }
     }
+    // Opt-in codes (door_open) only when explicitly ticked; "commit all" leaves them off.
+    for (const DeviceString& code : entry.enabled_entities) {
+        if (IsOptInEntity(device, code)) {
+            device.opt_in_entities.insert(code);
+        }
+    }
     registry.UpsertDevice(device);
     ESP_LOGI(TAG, "commit: device %s added (%u entity code(s), %u disabled)", device.id.c_str(),
              static_cast<unsigned>(all_codes.size()),

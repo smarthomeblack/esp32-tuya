@@ -54,7 +54,7 @@ set(COMPONENT_SRCS
     ../components/tuya_mqtt/src/mqtt_message.cc
     ../components/tuya_mqtt/src/mqtt_message_test.cc
 
-    # hub_core — model (172), store (64)
+    # hub_core — model (184), store (68)
     ../components/hub_core/src/device_registry.cc
     ../components/hub_core/src/device_store_format.cc
     ../components/hub_core/src/device_store_test.cc
@@ -65,7 +65,7 @@ set(COMPONENT_SRCS
     ../components/hub_core/src/presence_status.cc
     ../components/hub_core/src/strategies.cc
 
-    # hub_services — command (219), enrich (87), discovery (90)
+    # hub_services — command (220), enrich (87), discovery (90)
     ../components/hub_services/src/command_service.cc
     ../components/hub_services/src/command_service_test.cc
     ../components/hub_services/src/dedup_filter.cc
@@ -75,8 +75,9 @@ set(COMPONENT_SRCS
     ../components/hub_services/src/openapi_enrichment.cc
     ../components/hub_services/src/openapi_enrichment_test.cc
 
-    # tuya_cloud — pipeline (26), openapi (28)
+    # tuya_cloud — pipeline (38), openapi (28)
     ../components/tuya_cloud/src/customer_api.cc
+    ../components/tuya_cloud/src/http_date.cc
     ../components/tuya_cloud/src/openapi_client.cc
     ../components/tuya_cloud/src/openapi_self_test.cc
     ../components/tuya_cloud/src/pipeline_self_test.cc

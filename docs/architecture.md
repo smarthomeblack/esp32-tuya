@@ -124,7 +124,7 @@ Every component has its own self-test file (`self_test.cc`/`*_test.cc` in src). 
 
 Consequences for contributors:
 
-- A PR touching firmware must pass 953/953 on real hardware before being sent — see [docs/testing.md](testing.md) (a detailed table of each gate, how to read the log when it fails, the mock server).
+- A PR touching firmware must pass 982/982 on real hardware before being sent — see [docs/testing.md](testing.md) (a detailed table of each gate, how to read the log when it fails, the mock server).
 - New logic means adding matching checks to that component's self-test; never lower the bar.
 
 ## Web UI

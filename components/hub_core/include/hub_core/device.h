@@ -127,6 +127,37 @@ struct Device {
     /// DP codes the user DESELECTED; an absent code is enabled. Commands
     /// and status updates for disabled codes are rejected.
     DeviceCodeSet disabled_entities;
+
+    /// Opt-in codes (see IsOptInEntity) the user turned ON; absent = off.
+    DeviceCodeSet opt_in_entities;
 };
+
+/// Virtual entity on door locks: true unlocks, false locks (smart-lock cloud API).
+inline constexpr const char* kDoorOpenCode = "door_open";
+
+/// Tuya door-lock categories (residential, pro, video and BLE lock families).
+inline bool IsDoorLockCategory(std::string_view category) {
+    constexpr std::string_view kLockCategories[] = {"ms",        "jtmspro", "jtmsbh",
+                                                    "videolock", "bxx",     "gyms"};
+    for (std::string_view lock : kLockCategories) {
+        if (category == lock) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// Opt-in codes start OFF: door_open on a lock opens a real door.
+inline bool IsOptInEntity(const Device& device, std::string_view code) {
+    return code == kDoorOpenCode && IsDoorLockCategory(device.category);
+}
+
+/// Whether `code` is enabled: opt-in codes need an explicit ON, the rest an absent OFF.
+inline bool EntityEnabled(const Device& device, std::string_view code) {
+    if (IsOptInEntity(device, code)) {
+        return device.opt_in_entities.count(code) != 0;
+    }
+    return device.disabled_entities.count(code) == 0;
+}
 
 }  // namespace hub_core

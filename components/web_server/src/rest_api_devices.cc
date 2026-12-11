@@ -88,9 +88,9 @@ esp_err_t HandleDeviceCommandsApi(httpd_req_t* req) {
                                 "string 'value'");
     }
 
-    // Disabled entities rejected before marshalling (service guard = layer 2).
+    // Disabled (or not opted-in) entities rejected before marshalling (service guard = layer 2).
     for (const hub_core::DeviceCommand& command : job->commands) {
-        if (device.disabled_entities.count(command.code) > 0) {
+        if (!hub_core::EntityEnabled(device, command.code)) {
             char message[128];
             snprintf(message, sizeof(message), "Entity '%.80s' is disabled on this device",
                      command.code.c_str());
@@ -311,7 +311,7 @@ esp_err_t HandleDeviceUnlockApi(httpd_req_t* req) {
     if (!hub_core::DeviceRegistry::GetInstance().GetDevice(dev_id, device)) {
         return RespondJsonError(req, "404 Not Found", "not_found", "Unknown device id");
     }
-    if (!hub_core::CommandService::IsDoorLockCategory(std::string_view(device.category))) {
+    if (!hub_core::IsDoorLockCategory(std::string_view(device.category))) {
         return RespondJsonError(req, "400 Bad Request", "invalid_param",
                                 "Device is not a door lock");
     }

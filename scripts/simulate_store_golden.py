@@ -87,6 +87,10 @@ def device_json(d) -> str:
     # disabled_entities: std::set order
     out.append(jstr("disabled_entities") + ":[" +
                ",".join(jstr(c) for c in sorted(d["disabled_entities"])) + "]")
+    # opt_in_entities: emitted only when non-empty
+    if d.get("opt_in_entities"):
+        out.append(jstr("opt_in_entities") + ":[" +
+                   ",".join(jstr(c) for c in sorted(d["opt_in_entities"])) + "]")
     return "{" + ",".join(out) + "}"
 
 

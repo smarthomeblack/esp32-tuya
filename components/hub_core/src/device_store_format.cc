@@ -272,6 +272,16 @@ void WriteDeviceJson(tuya_crypto::JsonWriter& writer, const Device& device) {
     }
     writer.EndArray();
 
+    // opt_in_entities: optional, only when non-empty (keeps older snapshots byte-identical).
+    if (!device.opt_in_entities.empty()) {
+        writer.KeyCjson("opt_in_entities");
+        writer.BeginArray();
+        for (const auto& code : device.opt_in_entities) {
+            writer.StringCjson(code);
+        }
+        writer.EndArray();
+    }
+
     // dp_timestamps / set_up are deliberately NOT emitted (see device_store.h).
     writer.EndObject();
 }
@@ -422,6 +432,19 @@ bool DeviceFromJson(const cJSON* node, Device& out) {
                 continue;
             }
             device.disabled_entities.insert(item->valuestring);
+        }
+    }
+
+    // opt_in_entities [code, ...] — optional; absent means every opt-in code is off.
+    const cJSON* opt_in = cJSON_GetObjectItemCaseSensitive(node, "opt_in_entities");
+    if (cJSON_IsArray(opt_in)) {
+        for (const cJSON* item = opt_in->child; item != nullptr; item = item->next) {
+            if (!cJSON_IsString(item) || item->valuestring == nullptr ||
+                item->valuestring[0] == '\0') {
+                ESP_LOGW(TAG, "Store: opt_in_entities entry is not a non-empty string — dropped");
+                continue;
+            }
+            device.opt_in_entities.insert(item->valuestring);
         }
     }
 
