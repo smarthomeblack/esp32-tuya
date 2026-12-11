@@ -382,4 +382,68 @@ bool CommandService::TriggerScene(const std::string& home_id, const std::string&
     return true;
 }
 
+bool CommandService::OperateDoorLock(const std::string& dev_id, bool open, std::string& error) {
+    // Chain budget: ticket POST + door-operate POST (+ a possible re-login).
+    const int64_t deadline_ms = tuya_cloud::StartCommandDeadline();
+    const char* action = open ? "unlock" : "lock";
+    tuya_cloud::OpenApiClient& api = tuya_cloud::OpenApiClient::GetInstance();
+    if (!api.IsConfigured()) {
+        error = "Tuya IoT (OpenAPI) credentials are not configured";
+        ESP_LOGW(TAG, "door %s rejected for %s: %s", action, dev_id.c_str(), error.c_str());
+        return false;
+    }
+
+    // Step 1: a short-lived ticket. Password-free operation needs only its id
+    // (ticket_key is for encrypting passwords, unused here).
+    tuya_cloud::OpenApiResponse ticket =
+        api.Post(OpenApiDevicePath(tuya_cloud::kOpenApiLockPasswordTicket, dev_id), "{}",
+                 deadline_ms);
+    const cJSON* ticket_item =
+        ticket.ok && cJSON_IsObject(ticket.result)
+            ? cJSON_GetObjectItemCaseSensitive(ticket.result, "ticket_id")
+            : nullptr;
+    if (!cJSON_IsString(ticket_item) || ticket_item->valuestring == nullptr ||
+        ticket_item->valuestring[0] == '\0') {
+        error = ticket.msg.empty() ? "password-ticket returned no ticket_id" : ticket.msg;
+        ESP_LOGW(TAG, "door %s: ticket failed for %s (code=%lld): %s", action, dev_id.c_str(),
+                 static_cast<long long>(ticket.code), error.c_str());
+        return false;
+    }
+
+    // Step 2: operate. Body is the exact string signed and sent.
+    cJSON* body = cJSON_CreateObject();
+    if (body == nullptr) {
+        error = "out of memory";
+        return false;
+    }
+    cJSON_AddStringToObject(body, "ticket_id", ticket_item->valuestring);
+    cJSON_AddBoolToObject(body, "open", open);
+    char* printed = cJSON_PrintUnformatted(body);
+    cJSON_Delete(body);
+    if (printed == nullptr) {
+        error = "out of memory";
+        return false;
+    }
+    const std::string body_json(printed);
+    cJSON_free(printed);
+
+    if (tuya_cloud::DeadlineExceeded(deadline_ms)) {
+        error = "deadline exceeded before door-operate";
+        ESP_LOGW(TAG, "door %s for %s: %s", action, dev_id.c_str(), error.c_str());
+        return false;
+    }
+    tuya_cloud::OpenApiResponse resp = api.Post(
+        OpenApiDevicePath(tuya_cloud::kOpenApiLockDoorOperate, dev_id), body_json, deadline_ms);
+    // Success = envelope ok AND result not an explicit false.
+    if (!resp.ok || cJSON_IsFalse(resp.result)) {
+        error = resp.msg.empty() ? "door-operate was rejected" : resp.msg;
+        ESP_LOGW(TAG, "door %s failed for %s (code=%lld): %s", action, dev_id.c_str(),
+                 static_cast<long long>(resp.code), error.c_str());
+        return false;
+    }
+    TrackOpenApiQuota(dev_id);
+    ESP_LOGW(TAG, "door %s sent via Tuya IoT: dev=%s", action, dev_id.c_str());
+    return true;
+}
+
 }  // namespace hub_core
